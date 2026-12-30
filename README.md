@@ -1,4 +1,4 @@
-# dmsqlfast
+# dmsql_parser_fast
 Fast sqllog parser tool for Dameng(DM/DM8/DM9) Database written in Rust, 500x faster than official tool `DmLog`, 60x faster than official tool `sql_realtime_parse`, no DB dependency, more detail params info for top SQLs, suggestions report for SQL optimization.
 
 **dmsql_parser_fast V1.0**
