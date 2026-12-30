@@ -1,2 +1,119 @@
 # dmsqlfast
-Fast sqllog parser tool for Dameng(DM/DM8/DM9) Database written in Rust, 500x faster than official tool DmLog, 60x faster than official tool realtime_parse, no DB dependency, more detail params info for top SQL, suggestions report for SQL optimization.
+Fast sqllog parser tool for Dameng(DM/DM8/DM9) Database written in Rust, 500x faster than official tool `DmLog`, 60x faster than official tool `sql_realtime_parse`, no DB dependency, more detail params info for top SQLs, suggestions report for SQL optimization.
+
+**dmsql_parser_fast V1.0**
+
+达梦 DM8 `dmsql*.log` 快速解析器 rs 版本：**解析日志并生成两类报告和散点图**，实测速率比官方 `Dmlog` 快近 500 倍、比 `sql_realtime_parse_tool` 快约 60 倍。 
+
+- 版本：V1.0 纯 std（无第三方 crate）Rust，已提供 `Linux` 系统的 **aarch64** 与 **x86_64** 两种预编译二进制以及 `Windows` 系统的 **x86_64** 可执行程序
+- 作者：微信公众号 "达梦 SQL 优化笔记" 作者
+- 日期：2026-12-26
+
+---
+
+
+## 1. 快速开始
+
+### 1.1 运行
+
+```bash
+chmod +x ./dmsql_parser_fast-aarch64       # 或 -x86_64
+./dmsql_parser_fast-aarch64 "/path/sqllog/dmsql*.log" -o ./out -w 8
+```
+
+### 1.2 命令行参数
+
+| 参数 | 说明 | 默认 |
+|---|---|---|
+| `input_files` | 日志文件 / 通配符 / 目录（自动取 `*.log`），可多个 | 必填 |
+| `-o, --output` | 输出根目录 | `./output` |
+| `-w, --workers` | 并发线程数 | 4 |
+| `-t, --threshold` | 耗时阈值 ms，仅统计 `>=` 该值 | 0（不限制） |
+| `-r, --top-report` | 报告重点 SQL / 预览 TopN | 20 |
+| `--max-detail-records` | 每组 SQL 保留的最慢记录数（参数 top 上下文回退用） | 10 |
+| `--split-am-pm` | 报告按上午/下午拆分（见 §5） | 关（全部合并） |
+| `--no-param` | 完全不解析绑定参数（日志掩码未开 28/PARAMS 时用），关闭后可提速解析但是损失参数，适用于掩码未开参数时 | 关 |
+| `--param-lookup` | 缺参数回退查找：`start`（默认）/ `exec`（旧宽范围）/ `off` | `start` |
+| `--param-window-sec` | 回退窗口半径（秒），范围越小越快 | 60 |
+| `--param-scan-mb` | 每个日志文件回退查找总扫描预算（MB），超出停止回退 | 128 |
+| `--log-coding` | 日志编码：`auto` 自动探测 / `gbk` / `utf-8` | `auto` |
+| `--sort-mem-mb` | 排序内存预算（MB），超出分块并发排序并刷盘归并 | 2048 |
+| `--times-threshold [N]` / `--more-times` | 可选生成按执行次数 `>=N` 的 `more_than_<N>_times.xls`；只写选项不带数字 N=0 | 不生成 |
+| `--xls-max-files` | 每类表格最多 xls 文件数（每文件 65535 数据行+表头，上限 10） | 1 |
+| `--no-morethan` / `--no-report` | 关闭对应输出（两者不能同时关闭，否则退出码 2） | 都开 |
+| `-m, --memory` | 兼容参数（流式解析内存有界，不使用） | 8.0 |
+| `--pattern-threshold` | 兼容参数 | 1 |
+
+---
+
+## 2. 输出说明
+
+### 2.1 `morethan/`（DmLog 风格）
+- `more_than_<阈值>_ms_log_result.xls`（`-t 100` → `more_than_100_ms_log_result.xls`；默认 `more_than_0_ms_log_result.xls`）：**18 列**
+  `序号 | SQL语句 | 最大执行时间 | 最小执行时间 | 90%平均执行时间 | 平均执行时间 | 执行次数 | 行数 | 替换参数后SQL | 等待时间 | 执行用户 | 执行计划 | 类型 | 参数top1 | 参数top2 | 参数top3 | 参数top-1 | 参数top-2`
+- 数值列为真数值类型（Double/整数）：最大/最小/90%平均/平均执行时间、执行次数、行数、等待时间。
+- 样式与报告一致：蓝表头、白/浅蓝交替行、细边框、列宽/行高、冻结首行。**SQL 单元格超过 10000 字符被截断时该单元格黄色高亮**。
+- 参数 5 列：第1行 记录 `[OP]` 前缀（时间戳 + `(EP..ip)`）；第2行 `EXECTIME..EXEC_ID`；第3行 `Params: `（无参/未找到 `Params: N/A`）；第4行起每行 `TYPE=VALUE`。NULL → `INT=`，字符串 `'NULL'` → `VARCHAR2='NULL'`，空串 → `VARCHAR2=''`。
+- 超长 SQL 单独输出 `Q{序号}.txt`（替换参数后完整 SQL，仅 1 处 `/*来自xxx */`）与 `Q{序号}.sql`（原始 SQL）。
+- 多文件：默认 1 个文件（65535 数据行+1 表头），`--xls-max-files` 最多 10 个；追加文件 `_001`、`_002`…
+- 可选 `more_than_<N>_times.xls`（`--times-threshold [N]`，默认不生成）：筛选执行次数 `>=N`，按次数降序；超长 SQL 用 `TQ*.txt/.sql`。
+- `LOG_SCATTER_PLOT.png`：全局视角散点图：DDL 红方块、DML 蓝圆点、INS 绿三角、SEL 黄方块、DEL 紫红矩形、UPD 青倒三角、CAL 深黄矩形。
+
+### 2.2 `sqllogreport/`
+- `慢SQL分析报告.xls` 4 个 sheet：报告摘要 / 用户耗时统计 / 语句类型分布 / 重点SQL与优化建议。
+- `pie_type_time.png`、`pie_user_time.png`、`report_summary.md`（内嵌饼图与散点图）。
+
+---
+
+### 2.3. 报告默认不拆上午/下午 + 可选拆分
+
+- **默认（不加 `--split-am-pm`）**：
+  - 报告摘要不含「上午总耗时/下午总耗时」行，结论不含上午/下午分布条目，口径说明标注「默认全部时段合并汇总」；
+  - 用户耗时统计为 **7 列**：`用户 | 记录数(不同SQL) | 执行次数 | 总耗时(小时) | 耗时占比% | 单次平均(ms) | 综合判断`；
+  - `report_summary.md` 注明「时段口径: 全部汇总（未拆分上午/下午）」。
+- **加 `--split-am-pm`**：恢复拆分，用户表为 **9 列**（增加 上午耗时(小时)/下午耗时(小时)），摘要/结论/口径恢复上午下午指标，适用于输出报告需要区分单日上下午负载的场景。
+
+---
+
+## 3. 优势
+
+- ✅**快到起飞！**⭐瓶颈不在程序，效率拉满，仅受限于设备资源，在高性能服务器实测 46GB 64 并发解析耗时仅仅43秒！生产核心系统实测：单节点（裸金属鲲鹏920设备本机SSD磁盘）一个下午的日志共计约 16 GB 总解析耗时仅 15 秒，比 Dmlog 快约 500 倍！
+- ✅**不依赖数据库！**不再需要先准备一个测试库和一个磁盘空间足够的服务器，零依赖数据库！直接规避了数据库层面的大量写入IO资源占用，避免了解析用的测试库维护。
+- ✅**无需配置文件！**不用写配置文件，没有 `.property` ，也没有 `.yml`，直接简单命令行参数就可以开始；对比旧的工具，等你写好 `dmsql.property` 文件的参数时新工具跑的结果都已出来了、写 `.yml` 配置特别容易因为格式问题犯错导致运行异常。
+- ✅**信息更完整！**不仅给出了多组参数含 top1/2/3，还有top-1/-2，而且把传参类型也记录了！注意，这对于应用绑定了错误的数据类型导致的性能问题排查很有帮助！旧款工具只提供替换了占位符以后的值语句，但看表格并不知道 `bind` 类型（还得回去海量的日志文件里找）！我们关注的不仅是top1，top-1最快的那个也有参考意义，很可能就是我们要找的分布偏离的参数值（组）！
+- ✅**支持高并发解析！**参数 `-w` 指定并发线程数量，榨干设备资源，只要IO撑得住往大的加！
+- ✅**内置排序优化算法！**旧工具依赖数据库的排序算法避免巨量数据排序OOM，新工具直接内置了优化的排序算法，内存可控！
+- ❌**去除旧版工具冗余的输出！** 散点图页面 `html` 输出直接舍弃，因为普通 16GB 内存设备通常打不开这个！
+- ✅**兼容旧工具的关键输出！**兼容旧工具的输出表格以及散点图，迎合大家的传统习惯。
+- ✅**输出优化建议报告！**全局角度看问题，读和写的比例、账户等维度占比以及优先优化的重点语句推荐。
+
+---
+
+## 4. 限制
+
+1. 目前仅提供 `Linux` 系统的 `aarch_64` 和`x86_64` 共计 3 个版本！
+2. 请谨慎在生产服务器上运行，一切问题后果自负；
+3. 适用于达梦数据库 `DM8/DM9` 系列版本，其它 `DM6/DM7` 版本的日志未验证;
+4. 二进制版最低运行内核限制：
+
+| 项目 | Linux x86_64 版 | Linux aarch64 版 | Windows 版 x86_64 |
+| ---- | ---- | ---- | ---- |
+| 最低 glibc | 2.34 | 2.28 | Windows 10 / 11 / Server 2019+ x64，不支持旧版本系统 |
+| 最低内核 | 约 3.2 以上（glibc 2.34 自身要求） | 约 3.2 以上 | - |
+| 架构/CPU | x86-64（SSE2 基线） | ARMv8-A | x86_64 |
+| 旧 Kylin V10 是否可用 | 不可用（glibc 2.28） | 可用 | - |
+
+
+
+---
+
+## 5. Todo-List
+
+1. **优先**：展示阻塞/阻塞链信息
+2. 当 `top1` 计划不存在时展示 `top2` 计划或 `top3` 计划 - 可加
+3. 展示 `top-1` 执行计划，或者不存在时用 `top-2` 计划 - 可加
+4. 展示并发情况信息 - 待评估
+
+关注微信公众号 "达梦 SQL 优化笔记" 获取最新版本。
+
+**秉承“效率第一”的宗旨**，计划不会加很多内容，也不会兼容其它工具所有输出，更不会考虑写入数据库。
